@@ -130,13 +130,14 @@
                             <div class="flex justify-between items-center mb-1.5">
                                 <label for="salary" class="text-sm font-medium text-slate-600 dark:text-slate-300">期望月薪資 (TWD)</label>
                                 <div class="relative rounded-md shadow-sm w-32">
-                                    <input type="number" id="salary" value="20000" class="block w-full rounded-lg border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-right pr-9 pl-3 py-1 text-sm focus:border-brand-500 focus:ring-brand-500" oninput="calculate()">
+                                    <input type="number" id="salary" value="20000" class="block w-full rounded-lg border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-right pr-9 pl-3 py-1 text-sm focus:border-brand-500 focus:ring-brand-500" oninput="syncSalaryInput()">
                                     <div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
                                         <span class="text-xs text-slate-400">元</span>
                                     </div>
                                 </div>
                             </div>
-                            <input type="range" id="salaryRange" min="5000" max="100000" step="1000" value="20000" class="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-brand-500" oninput="syncRange('salary')">
+                            <input type="range" id="salaryRange" aria-label="期望月薪資滑桿" min="5000" max="100000" step="1" value="20000" class="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-brand-500" oninput="syncRange('salary')" onkeydown="salaryRangeKey(event)">
+                            <p class="mt-1 text-[10px] text-slate-400">滑桿範圍 5,000–100,000 元，其他薪資可直接輸入。</p>
                         </div>
 
                         <!-- Monthly Work Days & Hours -->
@@ -263,7 +264,8 @@
                                     <label for="platformFee" class="text-xs font-medium text-slate-500 dark:text-slate-400">平台抽成 (%)</label>
                                     <span class="text-xs font-semibold text-rose-500" id="platformFeeDisplay">17%</span>
                                 </div>
-                                <input type="number" id="platformFee" value="17" class="w-full rounded-lg border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 p-2 text-sm focus:border-brand-500 focus:ring-brand-500" oninput="updatePlatformFeeDisplay(); calculate()">
+                                <input type="number" id="platformFee" value="17" min="0" step="any" aria-describedby="platformFeeError" class="w-full rounded-lg border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 p-2 text-sm focus:border-brand-500 focus:ring-brand-500" oninput="updatePlatformFeeDisplay(); calculate()">
+                                <p id="platformFeeError" role="status" hidden class="mt-1 text-xs font-semibold text-rose-600 dark:text-rose-400">平台抽成須為 0% 以上、未滿 100%，才能計算建議售價。</p>
                             </div>
                         </div>
 
@@ -501,6 +503,23 @@
             calculate();
         }
 
+        // Preserve exact typed salary within the slider's existing range.
+        function syncSalaryInput() {
+            const salary = el('salary').valueAsNumber;
+            if (Number.isFinite(salary)) el('salaryRange').value = salary;
+            calculate();
+        }
+
+        // Preserve the slider's original TWD 1,000 keyboard increment.
+        function salaryRangeKey(event) {
+            const direction = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[event.key];
+            if (!direction) return;
+            event.preventDefault();
+            const range = el('salaryRange');
+            range.value = range.valueAsNumber + direction * 1000;
+            syncRange('salary');
+        }
+
         // Apply pre-configured scenarios
         function applyPreset(key) {
             const p = presets[key];
@@ -609,7 +628,8 @@
 
             const printTime = parseFloat(el('printTime').value) || 0;
             const elecCost = parseFloat(el('elecCost').value) || 0;
-            const platformFee = parseFloat(el('platformFee').value) || 0;
+            const platformFee = el('platformFee').valueAsNumber;
+            const validFee = Number.isFinite(platformFee) && platformFee >= 0 && platformFee < 100;
             const markup = parseFloat(el('markup').value) || 0;
 
             // Step 1: Hourly labor value allocation per machine
@@ -628,10 +648,9 @@
             // Step 4: Selling price calculation with markup & platform fee
             const markupFactor = 1 + (markup / 100);
             const platformFactor = 1 - (platformFee / 100);
-            let finalPrice = 0;
-            if (platformFactor > 0) {
-                finalPrice = (totalDirectCost * markupFactor) / platformFactor;
-            }
+            el('platformFeeError').hidden = validFee;
+            el('platformFee').setAttribute('aria-invalid', String(!validFee));
+            const finalPrice = validFee ? (totalDirectCost * markupFactor) / platformFactor : NaN;
 
             // Calculations for margins & revenues
             const platformFeeAmt = finalPrice * (platformFee / 100);
@@ -645,40 +664,51 @@
             const netProfitAmt = netRevenue - totalDirectCost;
             const netMarginPct = finalPrice > 0 ? (netProfitAmt / finalPrice) * 100 : 0;
 
-            // Render Output Cards
-            el('finalPrice').innerText = Math.ceil(finalPrice).toLocaleString();
-            el('grossMargin').innerText = grossMarginPct.toFixed(1) + '%';
-            el('grossProfitAmt').innerText = Math.max(0, Math.round(grossProfitAmt)).toLocaleString();
-            el('netMargin').innerText = netMarginPct.toFixed(1) + '%';
-            el('netProfitAmt').innerText = Math.round(netProfitAmt).toLocaleString();
-            el('platformAmt').innerText = Math.round(platformFeeAmt).toLocaleString() + ' 元';
-
-            // Stacked distribution bar calculation
-            let pctMat = 0, pctLabor = 0, pctFee = 0, pctProfit = 0;
-            if (finalPrice > 0) {
-                pctMat = (totalMaterialCost / finalPrice) * 100;
-                pctLabor = (printLaborCost / finalPrice) * 100;
-                pctFee = platformFee;
-                pctProfit = (netProfitAmt / finalPrice) * 100;
-                // Rounding adjustments
-                const totalPct = pctMat + pctLabor + pctFee + pctProfit;
-                if (totalPct > 0) {
-                    el('barMat').style.width = pctMat + '%';
-                    el('barLabor').style.width = pctLabor + '%';
-                    el('barFee').style.width = pctFee + '%';
-                    el('barProfit').style.width = Math.max(0, pctProfit) + '%';
+            // Invalid commission cannot produce a finite sale price. Never display a zero quote.
+            if (!validFee) {
+                for (const id of ['finalPrice', 'grossMargin', 'grossProfitAmt', 'netMargin', 'netProfitAmt', 'platformAmt', 'pctMat', 'pctLabor', 'pctFee', 'pctProfit']) {
+                    el(id).innerText = '—';
+                }
+                for (const id of ['barMat', 'barLabor', 'barFee', 'barProfit']) {
+                    el(id).style.width = '0%';
                 }
             } else {
-                el('barMat').style.width = '0%';
-                el('barLabor').style.width = '0%';
-                el('barFee').style.width = '0%';
-                el('barProfit').style.width = '0%';
-            }
+                // Render Output Cards
+                el('finalPrice').innerText = Math.ceil(finalPrice).toLocaleString();
+                el('grossMargin').innerText = grossMarginPct.toFixed(1) + '%';
+                el('grossProfitAmt').innerText = Math.max(0, Math.round(grossProfitAmt)).toLocaleString();
+                el('netMargin').innerText = netMarginPct.toFixed(1) + '%';
+                el('netProfitAmt').innerText = Math.round(netProfitAmt).toLocaleString();
+                el('platformAmt').innerText = Math.round(platformFeeAmt).toLocaleString() + ' 元';
 
-            el('pctMat').innerText = pctMat.toFixed(1) + '%';
-            el('pctLabor').innerText = pctLabor.toFixed(1) + '%';
-            el('pctFee').innerText = pctFee.toFixed(1) + '%';
-            el('pctProfit').innerText = pctProfit.toFixed(1) + '%';
+                // Stacked distribution bar calculation
+                let pctMat = 0, pctLabor = 0, pctFee = 0, pctProfit = 0;
+                if (finalPrice > 0) {
+                    pctMat = (totalMaterialCost / finalPrice) * 100;
+                    pctLabor = (printLaborCost / finalPrice) * 100;
+                    pctFee = platformFee;
+                    pctProfit = (netProfitAmt / finalPrice) * 100;
+                    // Rounding adjustments
+                    const totalPct = pctMat + pctLabor + pctFee + pctProfit;
+                    if (totalPct > 0) {
+                        el('barMat').style.width = pctMat + '%';
+                        el('barLabor').style.width = pctLabor + '%';
+                        el('barFee').style.width = pctFee + '%';
+                        el('barProfit').style.width = Math.max(0, pctProfit) + '%';
+                    }
+                } else {
+                    el('barMat').style.width = '0%';
+                    el('barLabor').style.width = '0%';
+                    el('barFee').style.width = '0%';
+                    el('barProfit').style.width = '0%';
+                }
+
+                el('pctMat').innerText = pctMat.toFixed(1) + '%';
+                el('pctLabor').innerText = pctLabor.toFixed(1) + '%';
+                el('pctFee').innerText = pctFee.toFixed(1) + '%';
+                el('pctProfit').innerText = pctProfit.toFixed(1) + '%';
+
+            }
 
             // Dynamic LaTeX Generation using KaTeX
             renderLatexFormulas(
@@ -720,8 +750,15 @@
             const str3 = `C_{total} = C_{material} + (R_{labor} \\times \\text{列印耗時}) + (\\text{每小時電費} \\times \\text{列印耗時}) \\\\[1.5em] = ${totalMaterialCost.toFixed(1)} + (${laborPerHour.toFixed(1)} \\times ${printTime}) + (${elecCost} \\times ${printTime}) = ${totalDirectCost.toFixed(1)} \\text{ 元}`;
             katex.render(str3, el('latex_step3'), renderOptions);
 
+            if (!Number.isFinite(finalPrice)) {
+                el('latex_step4').textContent = '平台抽成須為 0% 以上、未滿 100%，無法計算建議售價。';
+                el('latex_step5_gross').textContent = '—';
+                el('latex_step5_net').textContent = '—';
+                return;
+            }
+
             // Step 4
-            const str4 = `\\text{建議售價} = \\frac{C_{total} \\times (1 + \\text{加成比率}\\% )}{1 - \\text{平台抽成}\\%} \\\\[1.5em] = \\frac{${totalDirectCost.toFixed(1)} \\times (1 + ${markup}\\%微調)}{1 - ${platformFee}\\%} = \\frac{${(totalDirectCost * (1+markup/100)).toFixed(1)}}{${(1 - platformFee/100).toFixed(2)}} \\approx ${Math.ceil(finalPrice)} \\text{ 元}`;
+            const str4 = `\\text{建議售價} = \\frac{C_{total} \\times (1 + \\text{加成比率}\\% )}{1 - \\text{平台抽成}\\%} \\\\[1.5em] = \\frac{${totalDirectCost.toFixed(1)} \\times (1 + ${markup}\\%微調)}{1 - ${platformFee}\\%} = \\frac{${(totalDirectCost * (1+markup/100)).toFixed(1)}}{${Number((1 - platformFee/100).toPrecision(12))}} \\approx ${Math.ceil(finalPrice)} \\text{ 元}`;
             katex.render(str4, el('latex_step4'), renderOptions);
 
             // Step 5 Gross Profit & Margin
